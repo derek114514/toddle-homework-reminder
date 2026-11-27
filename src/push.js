@@ -1,3 +1,5 @@
+import { t } from './i18n.js';
+
 // 推送渠道：配置了哪个就发哪个，可以同时配置多个
 //   BARK_KEY        iPhone · Bark
 //   NTFY_TOPIC      安卓 / iPhone · ntfy
@@ -50,7 +52,7 @@ const SENDERS = {
       device_key: env.BARK_KEY,
       title: m.title,
       body: m.body,
-      group: 'Toddle 作业',
+      group: t(env).barkGroup,
       url: m.url,
       level: m.urgent ? 'timeSensitive' : 'active',
       sound: m.urgent ? 'multiwayinvitation' : undefined,
@@ -76,13 +78,13 @@ const SENDERS = {
     const key = env.SERVERCHAN_KEY;
     const sct3 = /^sctp(\d+)t/i.exec(key);
     const url = sct3 ? `https://${sct3[1]}.push.ft07.com/send/${key}.send` : `https://sctapi.ftqq.com/${key}.send`;
-    const desp = m.body.replace(/\n/g, '\n\n') + (m.url ? `\n\n[查看全部作业](${m.url})` : '');
+    const desp = m.body.replace(/\n/g, '\n\n') + (m.url ? `\n\n[${t(env).viewAll}](${m.url})` : '');
     const { res, text, json } = await post(url, { title: m.title.slice(0, 32), desp });
     if (!res.ok || !json || json.code !== 0) throw new Error(`${res.status} ${text.slice(0, 150)}`);
   },
 
   async pushplus(env, m) {
-    const content = m.body.replace(/\n/g, '\n\n') + (m.url ? `\n\n[查看全部作业](${m.url})` : '');
+    const content = m.body.replace(/\n/g, '\n\n') + (m.url ? `\n\n[${t(env).viewAll}](${m.url})` : '');
     const { res, text, json } = await post('https://www.pushplus.plus/send', {
       token: env.PUSHPLUS_TOKEN, title: m.title, content, template: 'markdown',
     });

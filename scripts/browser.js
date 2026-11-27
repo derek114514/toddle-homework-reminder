@@ -6,6 +6,7 @@ const path = require('path');
 const fs = require('fs');
 const http = require('http');
 const os = require('os');
+const { L } = require('./lang');
 
 const PORT = 9333;
 const PROFILE_DIR = path.join(__dirname, '..', '.chrome-profile');
@@ -29,7 +30,7 @@ function findChrome() {
     linux: ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser'],
   }[process.platform] || [];
   const exe = candidates.find((p) => p && fs.existsSync(p));
-  if (!exe) throw new Error('找不到 Chrome / Edge。请安装 Chrome，或用环境变量 CHROME_PATH 指定浏览器路径。');
+  if (!exe) throw new Error(L('找不到 Chrome / Edge。请安装 Chrome，或用环境变量 CHROME_PATH 指定浏览器路径。', 'Chrome / Edge not found. Install Chrome, or set CHROME_PATH to your browser executable.'));
   return exe;
 }
 
@@ -56,7 +57,7 @@ async function launchChrome({ headless = false, url } = {}) {
     if (await portOpen()) return;
     await new Promise((r) => setTimeout(r, 500));
   }
-  throw new Error('浏览器启动超时');
+  throw new Error(L('浏览器启动超时', 'Browser did not start in time'));
 }
 
 async function connect({ headless = false, url } = {}) {

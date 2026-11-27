@@ -7,6 +7,7 @@
 import { TASKS_QUERY, COURSES_QUERY } from './queries.js';
 import { push, channels } from './push.js';
 import { ICON_PNG_BASE64 } from './icon.js';
+import { t } from './i18n.js';
 
 const HOUR = 3600e3;
 const TODDLE_WEB = 'https://web.toddleapp.com/';
@@ -25,20 +26,22 @@ function conf(env) {
 }
 
 // ============================== Toddle ==============================
-class LoginExpired extends Error { constructor(why = '') { super('Toddle 登录已失效' + (why ? '：' + why : '')); } }
+class LoginExpired extends Error { constructor(T, why = '') { super(T.loginExpired + (why ? ': ' + why : '')); } }
 
 function tokenInfo(env) {
+  const T = t(env);
   const raw = String(env.TODDLE_TOKEN || '').replace(/^Bearer\s+/i, '').trim();
-  if (!raw) throw new LoginExpired('没有配置 TODDLE_TOKEN');
+  if (!raw) throw new LoginExpired(T, T.noToken);
   let payload;
-  try { payload = JSON.parse(atob(raw.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))); } catch { throw new LoginExpired('TODDLE_TOKEN 格式不对'); }
-  if (payload.exp && payload.exp * 1000 < Date.now()) throw new LoginExpired('令牌已过期');
+  try { payload = JSON.parse(atob(raw.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))); } catch { throw new LoginExpired(T, T.badToken); }
+  if (payload.exp && payload.exp * 1000 < Date.now()) throw new LoginExpired(T, T.tokenExpired);
   return {
     auth: 'Bearer ' + raw,
     userId: payload.id,
     userType: String(payload.ut || 'student').toUpperCase(),
     api: `https://${payload.region || 'eu-west-1'}-production-apis.toddleapp.com/graphql`,
     exp: payload.exp ? new Date(payload.exp * 1000) : null,
+    T,
   };
 }
 
@@ -49,12 +52,12 @@ async function gql(tk, query, variables) {
     body: JSON.stringify([{ ...query, variables }]),
   });
   const text = await res.text();
-  if (res.status === 401 || res.status === 403) throw new LoginExpired();
-  if (!res.ok) throw new Error(`Toddle 返回 ${res.status}: ${text.slice(0, 200)}`);
+  if (res.status === 401 || res.status === 403) throw new LoginExpired(tk.T);
+  if (!res.ok) throw new Error(`Toddle API ${res.status}: ${text.slice(0, 200)}`);
   const j = [].concat(JSON.parse(text))[0];
   if (j.errors) {
-    if (/unauth|forbidden|token|session expired/i.test(JSON.stringify(j.errors))) throw new LoginExpired();
-    throw new Error('Toddle 报错: ' + JSON.stringify(j.errors).slice(0, 300));
+    if (/unauth|forbidden|token|session expired/i.test(JSON.stringify(j.errors))) throw new LoginExpired(tk.T);
+    throw new Error('Toddle API error: ' + JSON.stringify(j.errors).slice(0, 300));
   }
   return j.data;
 }
@@ -99,8 +102,8 @@ async function fetchToddle(env, c) {
     for (let p = 0; p < 10; p++) {
       const d = await gql(tk, TASKS_QUERY, { userId: tk.userId, type: tk.userType, filters, first: 50, after, orderByDirection: 'ASC' });
       const tasks = d.node && d.node.tasks;
-      if (!tasks) throw new Error('Toddle 返回数据异常');
-      tasks.edges.forEach((e) => { const it = normalize(e, status); if (it) result[status].push(it); });
+      if (!tasks) throw new Error('Unexpected Toddle API response');
+      tasks.edges.forEach((e) => { const it = normalize(e, status, tk.T); if (it) result[status].push(it); });
       if (!tasks.pageInfo.hasNextPage) break;
       after = tasks.pageInfo.endCursor;
     }
@@ -108,13 +111,13 @@ async function fetchToddle(env, c) {
   return result;
 }
 
-function normalize(edge, list) {
+function normalize(edge, list, T) {
   const it = edge.item || {};
   if (it.assignment) {
     const a = it.assignment, ct = a.content || {};
     return {
       id: it.id, list,
-      title: (ct.title && ct.title.value) || ct.label || a.label || '(无标题)',
+      title: (ct.title && ct.title.value) || ct.label || a.label || T.untitled,
       course: (a.course && a.course.title) || '',
       due: a.deadline || null,
       published: (a.state && a.state.publishedAt) || null,
@@ -122,9 +125,9 @@ function normalize(edge, list) {
   }
   if (it.deadline) {
     const pg = (it.project && it.project.projectGroup) || {};
-    return { id: it.id, list, title: it.deadline.title || '(项目截止)', course: pg.name || '', due: it.deadline.deadlineDate || null, published: null };
+    return { id: it.id, list, title: it.deadline.title || T.projectDeadline, course: pg.name || '', due: it.deadline.deadlineDate || null, published: null };
   }
-  if (it.task) return { id: it.id, list, title: it.task.title || '(任务)', course: '', due: it.task.dueOn || null, published: null };
+  if (it.task) return { id: it.id, list, title: it.task.title || T.task, course: '', due: it.task.dueOn || null, published: null };
   return null;
 }
 
@@ -147,20 +150,20 @@ function local(date, tz) {
 }
 const dayNo = (L) => Date.UTC(L.y, L.m - 1, L.d) / (24 * HOUR);
 
-function fmtDue(dueStr, now, tz) {
+function fmtDue(dueStr, now, tz, T) {
   const due = new Date(dueStr), L = local(due, tz), N = local(now, tz);
   const hm = `${String(L.h).padStart(2, '0')}:${L.min}`;
   const dd = dayNo(L) - dayNo(N);
-  const when = dd === 0 ? `今天 ${hm}` : dd === 1 ? `明天 ${hm}` : dd === -1 ? `昨天 ${hm}` : `${L.m}/${L.d} 周${'日一二三四五六'[L.dow]} ${hm}`;
+  const when = (dd === 0 ? T.today : dd === 1 ? T.tomorrow : dd === -1 ? T.yesterday : T.date(L.m, L.d, L.dow)) + ' ' + hm;
   const h = (due - now) / HOUR;
-  if (h < 0) return `截止 ${when}（逾期 ${-h < 24 ? Math.ceil(-h) + ' 小时' : Math.floor(-h / 24) + ' 天'}）`;
-  if (h < 24) return `截止 ${when}（还剩 ${h < 1 ? Math.max(1, Math.round(h * 60)) + ' 分钟' : Math.floor(h) + ' 小时'}）`;
-  return `截止 ${when}`;
+  if (h < 0) return T.due(when) + T.paren(-h < 24 ? T.overdueHours(Math.ceil(-h)) : T.overdueDays(Math.floor(-h / 24)));
+  if (h < 24) return T.due(when) + T.paren(h < 1 ? T.leftMinutes(Math.max(1, Math.round(h * 60))) : T.leftHours(Math.floor(h)));
+  return T.due(when);
 }
 
 const byDue = (a, b) => (!a.due && !b.due ? 0 : !a.due ? 1 : !b.due ? -1 : new Date(a.due) - new Date(b.due));
 const shortCourse = (s) => (s || '').replace(/\s+\d+(\/\d+)?$/, '');
-const line = (it, now, tz) => `• [${shortCourse(it.course)}] ${it.title} — ${it.due ? fmtDue(it.due, now, tz) : '无截止日期'}`;
+const line = (it, now, tz, T) => `• [${shortCourse(it.course)}] ${it.title} — ${it.due ? fmtDue(it.due, now, tz, T) : T.noDue}`;
 
 // ============================== 主逻辑 ==============================
 const emptyState = () => ({ seen: {}, reminded: {}, overdue: {}, digests: {} });
@@ -172,11 +175,12 @@ async function pageUrl(env) {
 
 async function check(env, { force = false } = {}) {
   const c = conf(env);
+  const T = t(env);
   const now = new Date();
   const L = local(now, c.tz);
   const quiet = c.quietStart === c.quietEnd ? false
     : c.quietStart < c.quietEnd ? L.h >= c.quietStart && L.h < c.quietEnd : L.h >= c.quietStart || L.h < c.quietEnd;
-  if (quiet && !force) return '免打扰时段，跳过';
+  if (quiet && !force) return T.quiet;
 
   const url = await pageUrl(env);
   let state = await env.STATE.get('state', 'json');
@@ -187,7 +191,7 @@ async function check(env, { force = false } = {}) {
     if (e instanceof LoginExpired) {
       state = state || emptyState();
       if (!state.loginAlertAt || now - state.loginAlertAt > 24 * HOUR) {
-        await push(env, { title: '🔑 Toddle 登录过期了', body: e.message + '\n请在电脑上运行 npm run update-token 重新登录并更新令牌。', urgent: true });
+        await push(env, { title: T.loginExpiredTitle, body: T.loginExpiredBody(e.message), urgent: true });
         state.loginAlertAt = +now;
         await env.STATE.put('state', JSON.stringify(state));
       }
@@ -206,7 +210,7 @@ async function check(env, { force = false } = {}) {
   const fresh = items.filter((it) => !state.seen[it.id]);
   fresh.forEach((it) => { state.seen[it.id] = +now; });
   const freshNotify = fresh.filter((it) => it.list !== 'NOT_SUBMITTED' && (!it.published || now - new Date(it.published) < 14 * 24 * HOUR));
-  if (!first && freshNotify.length) events.push({ tag: '📥 新作业', items: freshNotify.sort(byDue) });
+  if (!first && freshNotify.length) events.push({ tag: T.tagNew, items: freshNotify.sort(byDue) });
 
   // 2) 快截止
   const th = [...c.remindBeforeHours].sort((a, b) => a - b);
@@ -220,19 +224,19 @@ async function check(env, { force = false } = {}) {
     hit.forEach((h) => { state.reminded[it.id + ':' + h] = +now; });
     if (!first) soon.push(it);
   });
-  if (soon.length) events.push({ tag: '⏰ 快截止', items: soon.sort(byDue) });
+  if (soon.length) events.push({ tag: T.tagSoon, items: soon.sort(byDue) });
 
   // 3) 刚逾期
   const newOver = lists.OVERDUE.filter((it) => !state.overdue[it.id]);
   newOver.forEach((it) => { state.overdue[it.id] = +now; });
-  if (!first && newOver.length) events.push({ tag: '⚠️ 刚逾期', items: newOver.sort(byDue) });
+  if (!first && newOver.length) events.push({ tag: T.tagOverdue, items: newOver.sort(byDue) });
 
   // 同一次检查的提醒合成一条发（省推送条数）
   const sent = [];
   if (events.length) {
     const total = events.reduce((n, e) => n + e.items.length, 0);
-    const title = total === 1 ? `${events[0].tag}：${events[0].items[0].title}` : events.map((e) => `${e.tag} ${e.items.length} 项`).join(' · ');
-    const body = events.map((e) => e.tag + '\n' + e.items.map((it) => line(it, now, c.tz)).join('\n')).join('\n\n');
+    const title = total === 1 ? T.oneEvent(events[0].tag, events[0].items[0].title) : events.map((e) => T.countEvent(e.tag, e.items.length)).join(' · ');
+    const body = events.map((e) => e.tag + '\n' + e.items.map((it) => line(it, now, c.tz, T)).join('\n')).join('\n\n');
     await push(env, { title, body, url, urgent: true });
     sent.push(title);
   }
@@ -240,8 +244,8 @@ async function check(env, { force = false } = {}) {
   // 4) 每日清单
   const dueDigest = c.digestHours.find((h) => L.h >= h && L.h < h + 3 && state.digests[h] !== L.dayKey);
   if (first || dueDigest !== undefined) {
-    const d = digest(lists, now, c.tz);
-    await push(env, { title: d.title, body: (first ? '✅ 作业提醒已开启（电脑关机也会提醒）\n\n' : '') + d.body, url, urgent: d.g.over.length + d.g.d1.length > 0 });
+    const d = digest(lists, now, c.tz, T);
+    await push(env, { title: d.title, body: (first ? T.firstRun + '\n\n' : '') + d.body, url, urgent: d.g.over.length + d.g.d1.length > 0 });
     c.digestHours.forEach((h) => { if (L.h >= h) state.digests[h] = L.dayKey; });
     sent.push(d.title);
   }
@@ -251,10 +255,10 @@ async function check(env, { force = false } = {}) {
   state.lastRun = +now;
   state.lastCounts = { UPCOMING: lists.UPCOMING.length, OVERDUE: lists.OVERDUE.length, NODUE: lists.NODUE.length, NOT_SUBMITTED: lists.NOT_SUBMITTED.length };
   await env.STATE.put('state', JSON.stringify(state));
-  return `读取成功（${lists.courses} 门课）${JSON.stringify(state.lastCounts)}；推送：${sent.join(' / ') || '无'}`;
+  return T.runResult(lists.courses, JSON.stringify(state.lastCounts), sent.join(' / '));
 }
 
-function digest(lists, now, tz) {
+function digest(lists, now, tz, T) {
   const todo = allItems(lists, ['OVERDUE', 'UPCOMING', 'NODUE']).sort(byDue);
   const g = { over: [], d1: [], d7: [], later: [], nodue: [] };
   todo.forEach((it) => {
@@ -263,17 +267,16 @@ function digest(lists, now, tz) {
     (h < 0 ? g.over : h <= 24 ? g.d1 : h <= 168 ? g.d7 : g.later).push(it);
   });
   const notSub = lists.NOT_SUBMITTED.filter((it) => !todo.some((t) => t.id === it.id)).sort(byDue);
-  const f = (it) => line(it, now, tz);
+  const f = (it) => line(it, now, tz, T);
   const parts = [];
-  if (g.over.length) parts.push('⚠️ 已逾期\n' + g.over.map(f).join('\n'));
-  if (g.d1.length) parts.push('🔥 24 小时内\n' + g.d1.map(f).join('\n'));
-  if (g.d7.length) parts.push('📅 7 天内\n' + g.d7.map(f).join('\n'));
-  if (g.later.length) parts.push('🗓 之后\n' + g.later.map(f).join('\n'));
-  if (g.nodue.length) parts.push('📝 无截止日期\n' + g.nodue.map(f).join('\n'));
-  if (notSub.length) parts.push('📭 没交但已过期（Not submitted）\n' + notSub.map(f).join('\n'));
-  const title = !todo.length && !notSub.length ? '🎉 作业全部完成'
-    : `📚 待完成作业 ${todo.length} 项` + (g.over.length ? `（${g.over.length} 项逾期）` : '');
-  return { title, body: parts.join('\n\n') || '目前没有要做的作业，继续保持！', g, notSub, todo };
+  if (g.over.length) parts.push(T.secOverdue + '\n' + g.over.map(f).join('\n'));
+  if (g.d1.length) parts.push(T.sec24h + '\n' + g.d1.map(f).join('\n'));
+  if (g.d7.length) parts.push(T.sec7d + '\n' + g.d7.map(f).join('\n'));
+  if (g.later.length) parts.push(T.secLater + '\n' + g.later.map(f).join('\n'));
+  if (g.nodue.length) parts.push(T.secNoDue + '\n' + g.nodue.map(f).join('\n'));
+  if (notSub.length) parts.push(T.secNotSubmitted + '\n' + notSub.map(f).join('\n'));
+  const title = !todo.length && !notSub.length ? T.allDone : T.digestTitle(todo.length, g.over.length);
+  return { title, body: parts.join('\n\n') || T.allDoneBody, g, notSub, todo };
 }
 
 // ============================== 网页（适配 iPhone / 安卓，可添加到主屏幕） ==============================
@@ -281,28 +284,29 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (x) => ({ '&': '&amp;', '<
 
 async function page(env, base) {
   const c = conf(env);
+  const T = t(env);
   const now = new Date();
   let body;
   try {
     const lists = await fetchToddle(env, c);
-    const d = digest(lists, now, c.tz);
+    const d = digest(lists, now, c.tz, T);
     const sec = (name, arr, cls) => !arr.length ? '' : `<section><h2>${name}<span>${arr.length}</span></h2>` + arr.map((it) => `
       <div class="card ${cls}"><div class="t">${esc(it.title)}</div>
-      <div class="m"><span class="course">${esc(shortCourse(it.course))}</span><span>${esc(it.due ? fmtDue(it.due, now, c.tz) : '无截止日期')}</span></div></div>`).join('') + '</section>';
+      <div class="m"><span class="course">${esc(shortCourse(it.course))}</span><span>${esc(it.due ? fmtDue(it.due, now, c.tz, T) : T.noDue)}</span></div></div>`).join('') + '</section>';
     const L = local(now, c.tz);
     body = `<header><h1>${esc(d.title)}</h1>
-      <div class="sub">更新于 ${L.m}/${L.d} ${String(L.h).padStart(2, '0')}:${L.min} <a href="" class="btn">刷新</a> <a href="${TODDLE_WEB}" class="btn">打开 Toddle</a></div></header>
-      ${d.todo.length + d.notSub.length ? '' : '<p class="empty">🎉 全部完成！</p>'}
-      ${sec('⚠️ 已逾期', d.g.over, 'over')}${sec('🔥 24 小时内', d.g.d1, 'soon')}${sec('📅 7 天内', d.g.d7, 'week')}
-      ${sec('🗓 之后', d.g.later, '')}${sec('📝 无截止日期', d.g.nodue, '')}${sec('📭 没交但已过期', d.notSub, 'muted')}`;
+      <div class="sub">${T.updated(`${L.m}/${L.d} ${String(L.h).padStart(2, '0')}:${L.min}`)} <a href="" class="btn">${T.refresh}</a> <a href="${TODDLE_WEB}" class="btn">${T.openToddle}</a></div></header>
+      ${d.todo.length + d.notSub.length ? '' : `<p class="empty">${T.allDoneShort}</p>`}
+      ${sec(T.secOverdue, d.g.over, 'over')}${sec(T.sec24h, d.g.d1, 'soon')}${sec(T.sec7d, d.g.d7, 'week')}
+      ${sec(T.secLater, d.g.later, '')}${sec(T.secNoDue, d.g.nodue, '')}${sec(T.secNotSubmittedShort, d.notSub, 'muted')}`;
   } catch (e) {
-    body = `<header><h1>${e instanceof LoginExpired ? '🔑 Toddle 登录过期了' : '读取失败'}</h1></header><p class="empty">${esc(e.message)}</p>`;
+    body = `<header><h1>${e instanceof LoginExpired ? T.loginExpiredTitle : T.loadFailed}</h1></header><p class="empty">${esc(e.message)}</p>`;
   }
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+  return `<!doctype html><html lang="${T.htmlLang}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>作业清单</title>
+<title>${T.pageTitle}</title>
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="作业">
+<meta name="apple-mobile-web-app-title" content="${T.appShort}">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#f5f5f4" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#1c1917" media="(prefers-color-scheme: dark)">
 <link rel="apple-touch-icon" href="/icon.png"><link rel="icon" href="/icon.png"><link rel="manifest" href="${base}/manifest.webmanifest">
@@ -324,9 +328,9 @@ h2{font-size:14px;color:var(--mut);margin:22px 0 8px;font-weight:600}h2 span{mar
 </body></html>`;
 }
 
-function manifest(base) {
+function manifest(base, T) {
   return JSON.stringify({
-    name: 'Toddle 作业清单', short_name: '作业', start_url: base, scope: base, display: 'standalone',
+    name: T.appName, short_name: T.appShort, start_url: base, scope: base, display: 'standalone',
     background_color: '#f5f5f4', theme_color: '#4f46e5',
     icons: [{ src: '/icon.png', sizes: '180x180', type: 'image/png', purpose: 'any' }],
   });
@@ -354,11 +358,12 @@ export default {
     try {
       switch (parts[1]) {
         case undefined: return new Response(await page(env, base), { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
-        case 'manifest.webmanifest': return new Response(manifest(base), { headers: { 'content-type': 'application/manifest+json' } });
+        case 'manifest.webmanifest': return new Response(manifest(base, t(env)), { headers: { 'content-type': 'application/manifest+json' } });
         case 'run': return text(await check(env, { force: url.searchParams.has('force') }));
         case 'test': {
-          const ok = await push(env, { title: '🔔 测试通知', body: '能看到这条，说明推送配置成功！点开可以查看作业清单。', url: url.origin + base });
-          return text('已发送到：' + ok.join(', '));
+          const T = t(env);
+          const ok = await push(env, { title: T.testTitle, body: T.testBody, url: url.origin + base });
+          return text(T.testSent + ok.join(', '));
         }
         case 'status': {
           const s = (await env.STATE.get('state', 'json')) || {};
@@ -368,7 +373,10 @@ export default {
         default: return text('Not found', 404);
       }
     } catch (e) {
-      return text('出错：' + e.message, 500);
+      return text('Error: ' + e.message, 500);
     }
   },
 };
+
+// 测试用 / for tests
+export const _test = { fmtDue, digest };

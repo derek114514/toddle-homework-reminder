@@ -3,6 +3,10 @@
 <h1 align="center">Toddle 作业提醒</h1>
 
 <p align="center">
+<a href="README.en.md">English</a> · <b>简体中文</b>
+</p>
+
+<p align="center">
 老师在 <a href="https://www.toddleapp.com/">Toddle</a> 发了新作业、作业快截止、作业逾期了，<b>自动推送到你的手机</b>。<br>
 支持 iPhone（Bark）、安卓 / iPhone（ntfy）、微信（Server酱 / PushPlus）。<br>
 部署在<b>免费的 Cloudflare Workers</b> 上：不用租服务器，电脑关机也照样提醒。
@@ -25,6 +29,7 @@
 - 同一次检查的多条提醒会**合成一条**发，不会刷屏。
 - 自带一个**作业清单网页**，手机打开就能看；iPhone 可以「添加到主屏幕」，像 App 一样用。点开通知也会跳到这个网页。
 - 课程、学年、学校都是从你的账号**自动获取**的，不用手动配置。
+- 支持中文和英文界面（`LANG = "zh"` 或 `"en"`）。
 
 ## 工作原理
 
@@ -54,6 +59,7 @@ npm run setup
 
 `npm run setup` 会一步步带你完成：
 
+0. 选择语言（`zh` / `en`）
 1. 登录 Cloudflare（浏览器里点一下授权）
 2. 打开一个专用浏览器窗口，登录 Toddle（**学生账号**），登录后窗口自动关闭
 3. 填推送渠道的 key（可以填多个）
@@ -84,7 +90,7 @@ npm run setup
 
 | 命令 | 作用 |
 |---|---|
-| `npm run setup` | 安装 / 修改配置（推送渠道、时区） |
+| `npm run setup` | 安装 / 修改配置（语言、推送渠道、时区） |
 | `npm run update-token` | Toddle 登录过期后，重新登录并更新云端令牌 |
 | `npm run test-push` | 发一条测试通知 |
 | `npm run logs` | 查看云端实时日志 |
@@ -95,6 +101,7 @@ npm run setup
 `npm run setup` 生成的 `wrangler.toml` 里可以改：
 
 ```toml
+LANG = "zh"                       # 语言："zh" 或 "en"
 TZ = "Asia/Shanghai"              # 时区
 DIGEST_HOURS = "7"                # 每天几点发作业清单，多个用逗号，如 "7,19"
 REMIND_BEFORE_HOURS = "24,3"      # 截止前多少小时提醒
