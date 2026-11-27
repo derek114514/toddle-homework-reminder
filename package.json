@@ -1,0 +1,23 @@
+{
+  "name": "toddle-homework-reminder",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Toddle 作业提醒：新作业、快截止、逾期自动推送到手机（Bark / ntfy / 微信），部署在免费的 Cloudflare Workers 上",
+  "license": "MIT",
+  "scripts": {
+    "setup": "node scripts/setup.js",
+    "login": "node scripts/login.js",
+    "update-token": "node scripts/update-token.js",
+    "test-push": "node scripts/test-push.js",
+    "deploy": "wrangler deploy",
+    "logs": "wrangler tail",
+    "dev": "wrangler dev --test-scheduled"
+  },
+  "dependencies": {
+    "playwright-core": "1.49.1"
+  },
+  "devDependencies": {
+    "wrangler": "4.45.0"
+  },
+  "engines": { "node": ">=18" }
+}

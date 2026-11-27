@@ -1,0 +1,20 @@
+# 由 npm run setup 自动生成 wrangler.toml；想手动部署的话复制成 wrangler.toml 再改
+name = "toddle-reminder"
+main = "src/index.js"
+compatibility_date = "2025-11-01"
+workers_dev = true
+
+[triggers]
+crons = ["*/10 * * * *"]          # 每 10 分钟检查一次
+
+[vars]
+TZ = "Asia/Shanghai"              # 你的时区（决定显示时间、清单时间、免打扰）
+DIGEST_HOURS = "7"                # 每天几点发作业清单，多个用逗号，如 "7,19"
+REMIND_BEFORE_HOURS = "24,3"      # 截止前多少小时提醒
+QUIET_START = "23"                # 免打扰开始（几点）
+QUIET_END = "7"                   # 免打扰结束
+UPCOMING_DAYS = "60"              # 关注未来多少天内截止的作业
+
+[[kv_namespaces]]
+binding = "STATE"
+id = "REPLACE_WITH_KV_ID"
